@@ -1,0 +1,62 @@
+package com.blinkut.inventory.web;
+
+import com.blinkut.common.security.JwtUtil;
+import com.blinkut.inventory.service.InventoryService;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.Map;
+import java.util.UUID;
+
+@RestController
+public class InventoryController {
+
+    private final InventoryService inventoryService;
+    private final JwtUtil jwtUtil;
+
+    public InventoryController(InventoryService inventoryService, JwtUtil jwtUtil) {
+        this.inventoryService = inventoryService;
+        this.jwtUtil = jwtUtil;
+    }
+
+    @PostMapping("/api/cart/reserve")
+    public Map<String, Object> reserve(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authHeader,
+            @RequestBody ReserveRequest req) {
+        String userId = extractUser(authHeader);
+        UUID reservationId = inventoryService.reserve(req.store_id(), req.product_id(), userId, req.qty());
+        return Map.of("reservation_id", reservationId.toString());
+    }
+
+    @GetMapping("/internal/inventory/reservations/{id}")
+    public InventoryService.ReservationView getReservation(@PathVariable UUID id) {
+        return inventoryService.getReservation(id);
+    }
+
+    @PostMapping("/internal/inventory/reservations/{id}/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void confirm(@PathVariable UUID id) {
+        inventoryService.confirm(id);
+    }
+
+    @PostMapping("/internal/inventory/reservations/{id}/release")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void release(@PathVariable UUID id) {
+        inventoryService.release(id, "RELEASED");
+    }
+
+    private String extractUser(String authHeader) {
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing Bearer token");
+        }
+        try {
+            return jwtUtil.extractUserId(authHeader.substring(7));
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid token");
+        }
+    }
+
+    public record ReserveRequest(String store_id, String product_id, int qty) {}
+}

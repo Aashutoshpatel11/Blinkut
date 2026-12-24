@@ -1,0 +1,36 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: inventory-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/blinkut?currentSchema=inventory}
+    username: ${DB_USER:blinkut}
+    password: ${DB_PASSWORD:blinkut_dev_password}
+    hikari:
+      maximum-pool-size: 30
+  flyway:
+    schemas: inventory
+    default-schema: inventory
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+
+blinkut:
+  eval:
+    enabled: ${EVAL_ENABLED:true}
+  jwt:
+    secret: ${JWT_SECRET:blinkut-super-secret-jwt-key-32-chars-minimum!!}
+  reservation:
+    ttl-seconds: ${RESERVATION_TTL_SECONDS:300}
