@@ -12,7 +12,8 @@ spring:
     username: ${DB_USER:blinkut}
     password: ${DB_PASSWORD:blinkut_dev_password}
     hikari:
-      maximum-pool-size: 30
+      maximum-pool-size: 12
+      minimum-idle: 12
   flyway:
     schemas: inventory
     default-schema: inventory
