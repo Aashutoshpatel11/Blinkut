@@ -33,13 +33,26 @@ public class InventoryController {
             @RequestBody ReserveRequest req) {
         String userId = extractUser(authHeader);
 
-        // M5: Spike protection (429 + Retry-After before touching Postgres)
         rateLimiter.checkLimit(userId, req.store_id(), req.product_id());
         waitingRoom.checkAdmission(req.store_id(), req.product_id(), userId);
 
-        UUID reservationId = inventoryService.reserve(req.store_id(), req.product_id(), userId, req.qty());
-        return Map.of("reservation_id", reservationId.toString());
+        boolean allowFallback = Boolean.TRUE.equals(req.allow_fallback());
+        var result = inventoryService.reserveWithFallback(
+                req.store_id(), req.product_id(), userId, req.qty(), allowFallback
+        );
+
+        if (result.fallbackUsed()) {
+            return Map.of(
+                    "reservation_id", result.reservationId().toString(),
+                    "fulfilled_store_id", result.fulfilledStoreId(),
+                    "fallback_used", true,
+                    "distance_km", result.distanceKm()
+            );
+        }
+        return Map.of("reservation_id", result.reservationId().toString());
     }
+
+    public record ReserveRequest(String store_id, String product_id, int qty, Boolean allow_fallback) {}
 
     @GetMapping("/internal/inventory/reservations/{id}")
     public InventoryService.ReservationView getReservation(@PathVariable UUID id) {
@@ -69,5 +82,4 @@ public class InventoryController {
         }
     }
 
-    public record ReserveRequest(String store_id, String product_id, int qty) {}
 }

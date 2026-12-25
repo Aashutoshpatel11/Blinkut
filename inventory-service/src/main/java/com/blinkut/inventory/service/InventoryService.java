@@ -13,6 +13,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -199,4 +200,99 @@ public class InventoryService {
     public record ReservationView(
             UUID id, String storeId, String productId, String userId, int qty, String status, Instant expiresAt
     ) {}
+
+    @Transactional
+    public ReservationResult reserveWithFallback(String requestedStoreId, String productId,
+                                                 String userId, int qty, boolean allowFallback) {
+        if (qty <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "qty must be positive");
+        }
+
+        // 1. Try requested store first
+        UUID primaryId = tryAtomicReserve(requestedStoreId, productId, userId, qty);
+        if (primaryId != null) {
+            return new ReservationResult(primaryId, requestedStoreId, false, 0.0);
+        }
+
+        if (!allowFallback) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sold out");
+        }
+
+        // 2. Find nearest dark stores with available stock using Haversine distance (km)
+        List<NearbyStore> candidates = jdbc.sql("""
+            SELECT s2.id AS store_id,
+                   (6371 * acos(
+                       LEAST(1.0, GREATEST(-1.0,
+                           cos(radians(s1.lat)) * cos(radians(s2.lat)) *
+                           cos(radians(s2.lng) - radians(s1.lng)) +
+                           sin(radians(s1.lat)) * sin(radians(s2.lat))
+                       ))
+                   )) AS distance_km
+            FROM inventory.stores s1
+            JOIN inventory.stores s2 ON s2.id <> s1.id
+            JOIN inventory.stock st ON st.store_id = s2.id AND st.product_id = :productId
+            WHERE s1.id = :storeId
+              AND st.available >= :qty
+            ORDER BY distance_km ASC
+            LIMIT 5
+            """)
+                .param("storeId", requestedStoreId)
+                .param("productId", productId)
+                .param("qty", qty)
+                .query(NearbyStore.class)
+                .list();
+
+        for (NearbyStore candidate : candidates) {
+            UUID fallbackId = tryAtomicReserve(candidate.storeId(), productId, userId, qty);
+            if (fallbackId != null) {
+                double roundedKm = Math.round(candidate.distanceKm() * 100.0) / 100.0;
+                return new ReservationResult(fallbackId, candidate.storeId(), true, roundedKm);
+            }
+        }
+
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Sold out across requested and nearby stores");
+    }
+
+    private UUID tryAtomicReserve(String storeId, String productId, String userId, int qty) {
+        var remainingOpt = jdbc.sql("""
+            UPDATE inventory.stock
+            SET available = available - :qty,
+                reserved = reserved + :qty,
+                updated_at = now()
+            WHERE store_id = :storeId
+              AND product_id = :productId
+              AND available >= :qty
+            RETURNING available
+            """)
+                .param("qty", qty)
+                .param("storeId", storeId)
+                .param("productId", productId)
+                .query(Integer.class)
+                .optional();
+
+        if (remainingOpt.isEmpty()) {
+            return null;
+        }
+
+        UUID reservationId = UUID.randomUUID();
+        Instant expiresAt = Instant.now().plusSeconds(reservationTtlSeconds);
+
+        jdbc.sql("""
+            INSERT INTO inventory.reservations (id, store_id, product_id, user_id, qty, status, expires_at)
+            VALUES (:id, :storeId, :productId, :userId, :qty, 'RESERVED', :expiresAt)
+            """)
+                .param("id", reservationId)
+                .param("storeId", storeId)
+                .param("productId", productId)
+                .param("userId", userId)
+                .param("qty", qty)
+                .param("expiresAt", Timestamp.from(expiresAt))
+                .update();
+
+        writeOutbox("STOCK_RESERVED", storeId, productId, -qty, remainingOpt.get(), reservationId.toString());
+        return reservationId;
+    }
+
+    public record NearbyStore(String storeId, double distanceKm) {}
+    public record ReservationResult(UUID reservationId, String fulfilledStoreId, boolean fallbackUsed, double distanceKm) {}
 }
