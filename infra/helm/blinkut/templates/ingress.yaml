@@ -1,0 +1,70 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: blinkut-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /api/stores
+            pathType: Prefix
+            backend:
+              service:
+                name: catalog-service
+                port:
+                  number: 8081
+          - path: /api/catalog
+            pathType: Prefix
+            backend:
+              service:
+                name: catalog-service
+                port:
+                  number: 8081
+          - path: /api/cart
+            pathType: Prefix
+            backend:
+              service:
+                name: inventory-service
+                port:
+                  number: 8082
+          - path: /api/eval
+            pathType: Prefix
+            backend:
+              service:
+                name: inventory-service
+                port:
+                  number: 8082
+          - path: /api/checkout
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout-service
+                port:
+                  number: 8083
+          - path: /api/payments
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout-service
+                port:
+                  number: 8083
+          - path: /api/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: checkout-service
+                port:
+                  number: 8083
+          - path: /api/ops
+            pathType: Prefix
+            backend:
+              service:
+                name: ai-ops-service
+                port:
+                  number: 8085
+{{- end }}

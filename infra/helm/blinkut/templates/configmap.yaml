@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blinkut-config
+data:
+  REDIS_HOST: {{ .Values.config.redisHost | quote }}
+  REDIS_PORT: {{ .Values.config.redisPort | quote }}
+  KAFKA_BOOTSTRAP_SERVERS: {{ .Values.config.kafkaBootstrapServers | quote }}
+  INVENTORY_BASE_URL: "http://inventory-service:8082"
+  SELF_WEBHOOK_URL: "http://checkout-service:8083/api/payments/webhook"
+  PROMETHEUS_URL: {{ .Values.config.prometheusUrl | quote }}
+  LOKI_URL: {{ .Values.config.lokiUrl | quote }}
+  EVAL_ENABLED: {{ .Values.config.evalEnabled | quote }}

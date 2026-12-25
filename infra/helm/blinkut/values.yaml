@@ -1,0 +1,63 @@
+imageRegistry: ghcr.io/aashutoshpatel11/blinkut
+imageTag: latest
+imagePullPolicy: IfNotPresent
+
+config:
+  dbHost: blinkut-postgres
+  dbPort: "5432"
+  dbName: blinkut
+  redisHost: blinkut-redis
+  redisPort: "6379"
+  kafkaBootstrapServers: blinkut-redpanda:9092
+  prometheusUrl: http://blinkut-prometheus:9090
+  lokiUrl: http://blinkut-loki:3100
+  evalEnabled: "true"
+
+secrets:
+  dbUser: blinkut
+  dbPassword: blinkut_dev_password
+  jwtSecret: blinkut-super-secret-jwt-key-32-chars-minimum!!
+  paymentWebhookSecret: whsec_aiopen_r2_test
+  geminiApiKey: ""
+
+services:
+  catalog-service:
+    port: 8081
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPU: 70
+    schema: catalog
+  inventory-service:
+    port: 8082
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPU: 65
+    schema: inventory
+  checkout-service:
+    port: 8083
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPU: 70
+    schema: checkout
+  notification-worker:
+    port: 8084
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 4
+    targetCPU: 75
+    schema: notifications
+  ai-ops-service:
+    port: 8085
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 2
+    targetCPU: 80
+    schema: ""
+
+ingress:
+  enabled: true
+  className: nginx
+  host: blinkut.local
