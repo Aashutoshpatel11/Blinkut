@@ -20,8 +20,8 @@
         <module>common</module>
         <module>inventory-service</module>
          <module>checkout-service</module>
-        <!-- <module>catalog-service</module> -->
-        <!-- <module>notification-worker</module> -->
+         <module>catalog-service</module>
+         <module>notification-worker</module>
         <!-- <module>ai-ops-service</module> -->
     </modules>
 

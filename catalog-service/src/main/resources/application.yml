@@ -1,0 +1,33 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: catalog-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/blinkut?currentSchema=catalog}
+    username: ${DB_USER:blinkut}
+    password: ${DB_PASSWORD:blinkut_dev_password}
+    hikari:
+      maximum-pool-size: 20
+  flyway:
+    schemas: catalog
+    default-schema: catalog
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: catalog-read-model
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+blinkut:
+  catalog:
+    cache-ttl-seconds: ${CATALOG_CACHE_TTL_SECONDS:30}
