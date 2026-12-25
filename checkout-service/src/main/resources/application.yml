@@ -1,0 +1,38 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: checkout-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/blinkut?currentSchema=checkout}
+    username: ${DB_USER:blinkut}
+    password: ${DB_PASSWORD:blinkut_dev_password}
+    hikari:
+      maximum-pool-size: 30
+  flyway:
+    schemas: checkout
+    default-schema: checkout
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+
+blinkut:
+  jwt:
+    secret: ${JWT_SECRET:blinkut-super-secret-jwt-key-32-chars-minimum!!}
+  inventory:
+    base-url: ${INVENTORY_BASE_URL:http://localhost:8082}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_aiopen_r2_test}
+    self-webhook-url: ${SELF_WEBHOOK_URL:http://localhost:8083/api/payments/webhook}
+    mock-enabled: ${MOCK_PAYMENT_ENABLED:true}
+    mock-delay-ms: ${MOCK_PAYMENT_DELAY_MS:300}
+    mock-failure-rate: ${MOCK_PAYMENT_FAILURE_RATE:0.0} # Set > 0.0 (e.g., 0.15) to simulate flaky payments
+  saga:
+    timeout-seconds: ${SAGA_TIMEOUT_SECONDS:300}
