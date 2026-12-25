@@ -1,0 +1,173 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: blinkut-postgres
+    environment:
+      POSTGRES_USER: blinkut
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-blinkut_dev_password}
+      POSTGRES_DB: blinkut
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-schemas.sql:/docker-entrypoint-initdb.d/init-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blinkut -d blinkut"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: blinkut-redis
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.8
+    container_name: blinkut-redpanda
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092
+      - --advertise-kafka-addr internal://redpanda:9092
+      - --smp 1
+      - --memory 512M
+      - --reserve-memory 0M
+      - --overprovisioned
+      - --node-id 0
+      - --check=false
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  inventory-service:
+    build: { context: ., dockerfile: Dockerfile, args: { MODULE: inventory-service } }
+    container_name: blinkut-inventory-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/blinkut?currentSchema=inventory
+      DB_USER: blinkut
+      DB_PASSWORD: ${DB_PASSWORD:-blinkut_dev_password}
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      EVAL_ENABLED: ${EVAL_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:-blinkut-super-secret-jwt-key-32-chars-minimum!!}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+
+  checkout-service:
+    build: { context: ., dockerfile: Dockerfile, args: { MODULE: checkout-service } }
+    container_name: blinkut-checkout-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/blinkut?currentSchema=checkout
+      DB_USER: blinkut
+      DB_PASSWORD: ${DB_PASSWORD:-blinkut_dev_password}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      INVENTORY_BASE_URL: http://inventory-service:8082
+      SELF_WEBHOOK_URL: http://checkout-service:8083/api/payments/webhook
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-whsec_aiopen_r2_test}
+      JWT_SECRET: ${JWT_SECRET:-blinkut-super-secret-jwt-key-32-chars-minimum!!}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+      inventory-service: { condition: service_started }
+    restart: unless-stopped
+
+  catalog-service:
+    build: { context: ., dockerfile: Dockerfile, args: { MODULE: catalog-service } }
+    container_name: blinkut-catalog-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/blinkut?currentSchema=catalog
+      DB_USER: blinkut
+      DB_PASSWORD: ${DB_PASSWORD:-blinkut_dev_password}
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+
+  notification-worker:
+    build: { context: ., dockerfile: Dockerfile, args: { MODULE: notification-worker } }
+    container_name: blinkut-notification-worker
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/blinkut?currentSchema=notifications
+      DB_USER: blinkut
+      DB_PASSWORD: ${DB_PASSWORD:-blinkut_dev_password}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+    restart: unless-stopped
+
+  ai-ops-service:
+    build: { context: ., dockerfile: Dockerfile, args: { MODULE: ai-ops-service } }
+    container_name: blinkut-ai-ops-service
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: blinkut-prometheus
+    volumes:
+      - ./infra/prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: blinkut-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: blinkut-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./infra/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: blinkut-nginx
+    ports:
+      - "80:80"
+      - "8080:80"
+    volumes:
+      - ./infra/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - catalog-service
+      - inventory-service
+      - checkout-service
+      - notification-worker
+      - ai-ops-service
+    restart: unless-stopped
+
+volumes:
+  pg_data:

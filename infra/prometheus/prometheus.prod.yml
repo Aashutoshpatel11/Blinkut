@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: "blinkut-services"
+    metrics_path: "/actuator/prometheus"
+    static_configs:
+      - targets:
+          - "catalog-service:8081"
+          - "inventory-service:8082"
+          - "checkout-service:8083"
+          - "notification-worker:8084"

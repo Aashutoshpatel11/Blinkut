@@ -1,0 +1,204 @@
+openapi: 3.0.3
+info:
+  title: Blinkut Flash Sale API
+  version: 1.0.0
+  description: Zero-oversell flash sale backend with CQRS catalog, checkout saga, spike protection, and AI Ops.
+
+servers:
+  - url: http://localhost:8080
+    description: Local Nginx Gateway
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    EvalSetupRequest:
+      type: object
+      required: [store_id, product_id, stock, users]
+      properties:
+        store_id: { type: string, example: "store-1" }
+        product_id: { type: string, example: "prod-1" }
+        stock: { type: integer, example: 100 }
+        users: { type: integer, example: 200 }
+
+    ReserveRequest:
+      type: object
+      required: [store_id, product_id, qty]
+      properties:
+        store_id: { type: string, example: "store-1" }
+        product_id: { type: string, example: "prod-1" }
+        qty: { type: integer, minimum: 1, example: 1 }
+        allow_fallback:
+          type: boolean
+          default: false
+          description: Bonus feature — if true, falls back to nearest dark store with stock.
+
+    CheckoutRequest:
+      type: object
+      required: [reservation_id]
+      properties:
+        reservation_id: { type: string, format: uuid }
+
+    PaymentWebhookPayload:
+      type: object
+      required: [order_id, status]
+      properties:
+        event_id: { type: string, example: "evt_12345" }
+        order_id: { type: string, format: uuid }
+        status: { type: string, enum: [PAID, SUCCEEDED, FAILED] }
+
+    OpsAskRequest:
+      type: object
+      required: [question]
+      properties:
+        question: { type: string, example: "Why did checkout errors spike at 20:03?" }
+        service: { type: string, example: "checkout-service" }
+
+paths:
+  /api/eval/setup:
+    post:
+      summary: Seed stock and generate test user JWTs (gated by EVAL_ENABLED=true)
+      tags: [Eval]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvalSetupRequest' }
+      responses:
+        "200":
+          description: Stock seeded and users returned
+
+  /api/stores/{storeId}/products:
+    get:
+      summary: Get store catalog from CQRS read model (Redis-cached)
+      tags: [Catalog]
+      parameters:
+        - name: storeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: List of products with current available stock
+
+  /api/cart/reserve:
+    post:
+      summary: Atomically reserve stock with TTL and spike protection
+      tags: [Inventory]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReserveRequest' }
+      responses:
+        "200":
+          description: Reservation created
+        "409":
+          description: Sold out (zero oversell enforced)
+        "429":
+          description: Rate limited or queued in flash-sale waiting room
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying
+
+  /api/checkout:
+    post:
+      summary: Start idempotent checkout saga for a reservation
+      tags: [Checkout]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckoutRequest' }
+      responses:
+        "200":
+          description: Order created or existing idempotent order returned
+        "409":
+          description: Reservation expired, already used, or invalid
+
+  /api/payments/webhook:
+    post:
+      summary: Receive HMAC-SHA256 signed payment provider webhook
+      tags: [Checkout]
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          description: 'Format: t=<unix_seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw_body>")>'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentWebhookPayload' }
+      responses:
+        "200":
+          description: Webhook processed idempotently
+        "401":
+          description: Invalid or expired HMAC signature
+
+  /api/orders/{id}:
+    get:
+      summary: Get current order status (PENDING, CONFIRMED, CANCELLED)
+      tags: [Checkout]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Order details
+        "404":
+          description: Order not found
+
+  /api/catalog/restock-suggestions:
+    get:
+      summary: Bonus — Sales velocity restock recommendations
+      tags: [Catalog]
+      parameters:
+        - name: storeId
+          in: query
+          schema: { type: string }
+        - name: windowMinutes
+          in: query
+          schema: { type: integer, default: 15 }
+        - name: targetMinutesOfCover
+          in: query
+          schema: { type: integer, default: 60 }
+      responses:
+        "200":
+          description: Ranked restock recommendations
+
+  /api/catalog/admin/replay:
+    post:
+      summary: Rebuild catalog CQRS read model by replaying inventory.events from offset 0
+      tags: [Admin]
+      responses:
+        "200":
+          description: Replay triggered across assigned partitions
+
+  /api/ops/ask:
+    post:
+      summary: AI Ops Copilot powered by Gemini 2.5 Flash + Prometheus + Loki
+      tags: [AI Ops]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpsAskRequest' }
+      responses:
+        "200":
+          description: Root-cause diagnosis grounded in live telemetry

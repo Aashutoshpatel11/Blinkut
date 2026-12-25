@@ -1,0 +1,80 @@
+asyncapi: 2.6.0
+info:
+  title: Blinkut Flash Sale Event Backbone
+  version: 1.0.0
+  description: Redpanda (Kafka-compatible) event topics published via transactional outbox.
+
+servers:
+  redpanda:
+    url: redpanda:9092
+    protocol: kafka
+    description: Redpanda broker (single-node dev / clustered prod)
+
+channels:
+  inventory.events:
+    description: Per-product ordered stock mutations. Partition key is `{storeId}:{productId}`.
+    publish:
+      summary: Published by inventory-service outbox poller
+      message:
+        $ref: '#/components/messages/InventoryEvent'
+    subscribe:
+      summary: Consumed idempotently by catalog-service (group catalog-read-model)
+      message:
+        $ref: '#/components/messages/InventoryEvent'
+
+  order.events:
+    description: Checkout saga lifecycle events. Partition key is `{orderId}`.
+    publish:
+      summary: Published by checkout-service outbox poller
+      message:
+        $ref: '#/components/messages/OrderEvent'
+    subscribe:
+      summary: Consumed by notification-worker with @RetryableTopic (3 attempts, exponential backoff)
+      message:
+        $ref: '#/components/messages/OrderEvent'
+
+  order.events.dlt:
+    description: Dead-Letter Topic for poison-pill or repeatedly failing order events.
+    subscribe:
+      summary: Persisted by notification-worker @DltHandler into notifications.dlq_messages for replay
+      message:
+        $ref: '#/components/messages/OrderEvent'
+
+components:
+  messages:
+    InventoryEvent:
+      name: InventoryEvent
+      contentType: application/json
+      payload:
+        type: object
+        required: [eventId, eventType, storeId, productId, deltaQty, availableStock, occurredAt]
+        properties:
+          eventId: { type: string, format: uuid }
+          eventType: { type: string, enum: [STOCK_SEEDED, STOCK_RESERVED, STOCK_CONFIRMED, STOCK_RELEASED] }
+          storeId: { type: string }
+          productId: { type: string }
+          deltaQty: { type: integer }
+          availableStock: { type: integer }
+          reservationId: { type: string, nullable: true }
+          correlationId: { type: string, nullable: true }
+          occurredAt: { type: string, format: date-time }
+
+    OrderEvent:
+      name: OrderEvent
+      contentType: application/json
+      payload:
+        type: object
+        required: [eventId, eventType, orderId, reservationId, userId, storeId, productId, qty, status, occurredAt]
+        properties:
+          eventId: { type: string, format: uuid }
+          eventType: { type: string, enum: [ORDER_CREATED, ORDER_CONFIRMED, ORDER_CANCELLED] }
+          orderId: { type: string, format: uuid }
+          reservationId: { type: string, format: uuid }
+          userId: { type: string }
+          storeId: { type: string }
+          productId: { type: string }
+          qty: { type: integer }
+          status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED] }
+          reason: { type: string, nullable: true }
+          correlationId: { type: string, nullable: true }
+          occurredAt: { type: string, format: date-time }
