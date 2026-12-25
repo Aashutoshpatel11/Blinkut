@@ -46,3 +46,17 @@ blinkut:
       max-active-users: ${WAITING_ROOM_MAX_ACTIVE:200}    # Concurrent passes per store:product
       pass-ttl-seconds: ${WAITING_ROOM_PASS_TTL:120}
       admit-per-second: ${WAITING_ROOM_ADMIT_RATE:50}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      console: logstash

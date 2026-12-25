@@ -22,7 +22,7 @@
          <module>checkout-service</module>
          <module>catalog-service</module>
          <module>notification-worker</module>
-        <!-- <module>ai-ops-service</module> -->
+         <module>ai-ops-service</module>
     </modules>
 
     <properties>

@@ -36,3 +36,17 @@ blinkut:
     mock-failure-rate: ${MOCK_PAYMENT_FAILURE_RATE:0.0} # Set > 0.0 (e.g., 0.15) to simulate flaky payments
   saga:
     timeout-seconds: ${SAGA_TIMEOUT_SECONDS:300}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      console: logstash

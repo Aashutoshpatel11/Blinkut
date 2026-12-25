@@ -31,3 +31,17 @@ spring:
 blinkut:
   catalog:
     cache-ttl-seconds: ${CATALOG_CACHE_TTL_SECONDS:30}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  structured:
+    format:
+      console: logstash
