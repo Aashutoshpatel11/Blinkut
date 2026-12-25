@@ -4,15 +4,15 @@ WORKDIR /workspace
 
 # Copy POMs first for dependency caching
 COPY pom.xml .
-COPY common-lib/pom.xml common-lib/
+COPY common/pom.xml common/
 COPY catalog-service/pom.xml catalog-service/
 COPY inventory-service/pom.xml inventory-service/
 COPY checkout-service/pom.xml checkout-service/
 COPY notification-worker/pom.xml notification-worker/
 COPY ai-ops-service/pom.xml ai-ops-service/
 
-# Copy source and build only the target module + common-lib
-COPY common-lib/src common-lib/src
+# Copy source and build only the target module + common
+COPY common/src common/src
 COPY ${MODULE}/src ${MODULE}/src
 
 RUN mvn -pl ${MODULE} -am clean package -DskipTests

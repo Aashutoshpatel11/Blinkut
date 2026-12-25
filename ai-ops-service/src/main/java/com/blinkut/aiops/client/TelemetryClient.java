@@ -24,8 +24,8 @@ public class TelemetryClient {
             return promClient.get()
                     .uri(uriBuilder -> uriBuilder
                             .path("/api/v1/query")
-                            .queryParam("query", promQl)
-                            .build())
+                            .queryParam("query", "{q}")
+                            .build(promQl))
                     .retrieve()
                     .body(String.class);
         } catch (Exception e) {
@@ -40,11 +40,11 @@ public class TelemetryClient {
             return lokiClient.get()
                     .uri(uriBuilder -> uriBuilder
                             .path("/loki/api/v1/query_range")
-                            .queryParam("query", logQl)
+                            .queryParam("query", "{q}")
                             .queryParam("start", start.toEpochMilli() * 1_000_000L)
                             .queryParam("end", end.toEpochMilli() * 1_000_000L)
-                            .queryParam("limit", Math.clamp(limit, 1, 100))
-                            .build())
+                            .queryParam("limit", Math.min(Math.max(1, limit), 100))
+                            .build(logQl))
                     .retrieve()
                     .body(String.class);
         } catch (Exception e) {

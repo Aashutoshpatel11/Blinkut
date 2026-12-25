@@ -1,0 +1,36 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: blinkut-docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        filters:
+          - name: name
+            values: ["blinkut-.*"]
+    relabel_configs:
+      # Convert "/blinkut-checkout-service" -> "checkout-service"
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/blinkut-(.*)"
+        target_label: "application"
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: "container"
+      - replacement: "blinkut-services"
+        target_label: "job"
+    pipeline_stages:
+      - docker: {}
+      - json:
+          expressions:
+            level: level
+            correlationId: correlationId
+      - labels:
+          level:
