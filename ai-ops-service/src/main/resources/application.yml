@@ -1,0 +1,16 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: ai-ops-service
+  threads:
+    virtual:
+      enabled: true
+
+blinkut:
+  ops:
+    prometheus-url: ${PROMETHEUS_URL:http://localhost:9090}
+    loki-url: ${LOKI_URL:http://localhost:3100}
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-2.5-flash}
