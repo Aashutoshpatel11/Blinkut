@@ -34,3 +34,15 @@ blinkut:
     secret: ${JWT_SECRET:blinkut-super-secret-jwt-key-32-chars-minimum!!}
   reservation:
     ttl-seconds: ${RESERVATION_TTL_SECONDS:300}
+  spike:
+    rate-limit:
+      enabled: ${RATE_LIMIT_ENABLED:true}
+      user-capacity: ${RATE_LIMIT_USER_CAPACITY:10}       # Burst per user
+      user-refill-per-sec: ${RATE_LIMIT_USER_REFILL:5}    # Sustained RPS per user
+      product-capacity: ${RATE_LIMIT_PRODUCT_CAPACITY:500}
+      product-refill-per-sec: ${RATE_LIMIT_PRODUCT_REFILL:250}
+    waiting-room:
+      enabled: ${WAITING_ROOM_ENABLED:true}
+      max-active-users: ${WAITING_ROOM_MAX_ACTIVE:200}    # Concurrent passes per store:product
+      pass-ttl-seconds: ${WAITING_ROOM_PASS_TTL:120}
+      admit-per-second: ${WAITING_ROOM_ADMIT_RATE:50}

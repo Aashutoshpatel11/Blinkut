@@ -2,6 +2,8 @@ package com.blinkut.inventory.web;
 
 import com.blinkut.common.security.JwtUtil;
 import com.blinkut.inventory.service.InventoryService;
+import com.blinkut.inventory.spike.FlashSaleWaitingRoom;
+import com.blinkut.inventory.spike.RedisTokenBucketRateLimiter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -15,10 +17,14 @@ public class InventoryController {
 
     private final InventoryService inventoryService;
     private final JwtUtil jwtUtil;
+    private final RedisTokenBucketRateLimiter rateLimiter;
+    private final FlashSaleWaitingRoom waitingRoom;
 
-    public InventoryController(InventoryService inventoryService, JwtUtil jwtUtil) {
+    public InventoryController(InventoryService inventoryService, JwtUtil jwtUtil, RedisTokenBucketRateLimiter rateLimiter, FlashSaleWaitingRoom waitingRoom) {
         this.inventoryService = inventoryService;
         this.jwtUtil = jwtUtil;
+        this.rateLimiter = rateLimiter;
+        this.waitingRoom = waitingRoom;
     }
 
     @PostMapping("/api/cart/reserve")
@@ -26,6 +32,11 @@ public class InventoryController {
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authHeader,
             @RequestBody ReserveRequest req) {
         String userId = extractUser(authHeader);
+
+        // M5: Spike protection (429 + Retry-After before touching Postgres)
+        rateLimiter.checkLimit(userId, req.store_id(), req.product_id());
+        waitingRoom.checkAdmission(req.store_id(), req.product_id(), userId);
+
         UUID reservationId = inventoryService.reserve(req.store_id(), req.product_id(), userId, req.qty());
         return Map.of("reservation_id", reservationId.toString());
     }
