@@ -1,0 +1,11 @@
+{
+  "rps": 79.4,
+  "p95_ms": 6281.46,
+  "unexpected_error_rate_pct": 0,
+  "initial_stock": 100,
+  "reserved": 100,
+  "checkouts": 100,
+  "sold_out_409": 1331,
+  "rate_limited_429": 87,
+  "oversell_count": 0
+}
