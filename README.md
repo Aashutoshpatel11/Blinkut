@@ -1,16 +1,18 @@
 # Blinkut Flash Sale — Zero-Oversell Distributed Backend
 
-High-concurrency flash-sale backend engineered for **500 dark stores** and festival traffic spikes. Guarantees **0 oversells** under heavy contention, sub-second CQRS catalog sync, idempotent checkout sagas with automatic compensation, Redis Lua spike protection, and a Gemini-powered AI Ops copilot backed by Prometheus and Loki.
+High-concurrency flash-sale backend engineered for **500 dark stores** and festival traffic spikes. Guarantees **0 oversells** under heavy contention, sub-second CQRS catalog sync, idempotent checkout sagas with automatic compensation, Redis Lua spike protection, and a Gemini 2.5 Flash AI Ops copilot backed by Prometheus and Loki.
+
+For deep-dive design decisions, consistency guarantees, and 10x scaling analysis, see [`architecture.md`](architecture.md).
 
 ---
 
-## Architecture Overview
+## Services & Tech Stack
 
-All traffic enters via **Nginx** (injects `X-Correlation-Id`, enforces keepalive pooling) and routes to **5 Java 21 / Spring Boot 4.1.3** microservices running on **Virtual Threads**, backed by **PostgreSQL 16** (isolated schemas), **Redis 7**, and **Redpanda** (Kafka-compatible event backbone).
+**Java 21 (Virtual Threads) · Spring Boot 4.1.3 · PostgreSQL 16 · Redis 7 · Redpanda · Nginx · Prometheus · Loki · Promtail · Grafana · Gemini 2.5 Flash**
 
 | Service | Port | Responsibility | Storage / Messaging |
 |---|---|---|---|
-| **`catalog-service`** | `8081` | **CQRS Read Model (M4/M5):** Serves `GET /api/stores/:storeId/products` from Redis cache-aside (Postgres fallback). Stays up even if inventory degrades. Supports offset-0 replay and sales-velocity restock suggestions. | Redis + Postgres (`catalog`) + Redpanda consumer |
+| **`catalog-service`** | `8081` | **CQRS Read Model (M4/M5):** Serves `GET /api/stores/:storeId/products` via Redis cache-aside (Postgres fallback). Decoupled from inventory. Supports offset-0 replay and sales-velocity restock suggestions. | Redis + Postgres (`catalog`) + Redpanda consumer |
 | **`inventory-service`** | `8082` | **Source of Truth (M2/M5):** Atomic conditional SQL `UPDATE` (`available >= qty`) + `CHECK (available >= 0)` for zero oversell. Redis Lua token-bucket rate limiter & flash waiting room (`429` + `Retry-After`). TTL expiry sweeper, transactional outbox, `/api/eval/setup`, and Haversine nearest-store fallback. | Redis + Postgres (`inventory`) + Redpanda outbox |
 | **`checkout-service`** | `8083` | **Saga Orchestrator (M3):** `Reserve → Mock Payment (delayed, signed, flaky) → Confirm`, with automatic compensation (`Release`) on failure or timeout. Enforces `Idempotency-Key` and `HMAC-SHA256` webhook verification (`whsec_aiopen_r2_test`). | Postgres (`checkout`) + Redpanda outbox |
 | **`notification-worker`** | `8084` | **Async Consumer & DLQ (M4/G2):** Idempotent `order.events` consumer (`processed_events` guard). `@RetryableTopic` routes poison pills to `order.events.dlt` with DB persistence and admin replay. | Postgres (`notifications`) + Redpanda consumer |
@@ -24,7 +26,6 @@ All traffic enters via **Nginx** (injects `X-Correlation-Id`, enforces keepalive
 - **AsyncAPI 2.6 Event Schemas:** [`docs/asyncapi.yaml`](docs/asyncapi.yaml)
 - **Helm Chart (Bonus):** [`infra/helm/blinkut/`](infra/helm/blinkut/)
 
-### Core Endpoints & Grader Hooks
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `POST` | `/api/eval/setup` | Seeds stock & returns `{ "users": [{"id", "token"}] }` (gated by `EVAL_ENABLED=true`) |
@@ -42,7 +43,7 @@ All traffic enters via **Nginx** (injects `X-Correlation-Id`, enforces keepalive
 
 ## Load Test Evidence (M6)
 
-Executed with [`load-tests/flash-sale.js`](load-tests/flash-sale.js) ramping to **250 concurrent virtual users** hammering a single hot product (`stock=100`, `users=300`):
+Executed with [`load-tests/flash-sale.js`](load-tests/flash-sale.js) ramping to **250 concurrent virtual users** hammering a single hot product (`stock=100`, `users=300`) while simultaneously reading the CQRS catalog:
 
 | Metric | Result | Target / Status |
 |---|---|---|
@@ -56,30 +57,30 @@ Executed with [`load-tests/flash-sale.js`](load-tests/flash-sale.js) ramping to 
 
 ![k6 Load Report](docs/images/k6-load-report.png)
 
+---
+
 ## Chaos Test Evidence (G1)
 
-Executed via [`load-tests/chaos-kill-consumer.ps1`](load-tests/chaos-kill-consumer.ps1): **3/3** orders reached `CONFIRMED` while `notification-worker` was killed mid-flow, and **3/3** notifications recovered on Attempt 1 after restart.
+Executed via [`load-tests/chaos-kill-consumer.ps1`](load-tests/chaos-kill-consumer.ps1):
+1. Seeded 5 units and **killed `notification-worker` mid-flow**.
+2. Placed 3 concurrent orders while the consumer was down — **3/3 orders reached `CONFIRMED`** without interruption.
+3. Restarted `notification-worker` — consumer resumed from its committed Redpanda offset and **recovered 3/3 `ORDER_CONFIRMED` notifications** on Attempt 1 with zero duplicates.
 
 ![Chaos Test Result](docs/images/chaos-test-result.png)
----
-
-## Requirements Coverage
-
-- **M1–M2:** OpenAPI + AsyncAPI docs, JWT auth, atomic zero-oversell inventory with TTL expiry sweeper.
-- **M3:** Idempotent checkout saga (`Idempotency-Key` + `payment_webhooks` dedupe), HMAC-SHA256 webhook verification, timeout & failure compensation.
-- **M4:** Transactional outbox (`FOR UPDATE SKIP LOCKED`), per-product partitioning (`store_id:product_id`), idempotent consumers, offset-0 replay.
-- **M5:** Redis Lua token-bucket rate limiter, flash-sale waiting room (`429` + `Retry-After`), decoupled CQRS cache-aside.
-- **M6:** Reproducible k6 script with hard `reserve_success <= STOCK` threshold.
-- **M7:** `X-Correlation-Id` MDC propagation, Logstash JSON logs shipped via Promtail to Loki, Prometheus RED metrics, pre-provisioned Grafana dashboard (`/d/blinkut-red-ops`), and Gemini 2.5 Flash AI Ops copilot + MCP server.
-- **G1 / G2 / Bonus:** Chaos recovery test, `@RetryableTopic` DLQ + replay tool, Haversine nearest-store fallback, sales-velocity restock API, and Helm chart.
 
 ---
 
-## Quickstart (Full Stack via Docker Compose)
+## Quickstart
 
 ```bash
 # 1. Configure environment
-cp .env.example .env   # Set GEMINI_API_KEY, EVAL_ENABLED=true, PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test
+cat << 'EOF' > .env
+DB_PASSWORD=blinkut_dev_password
+JWT_SECRET=blinkut-super-secret-jwt-key-32-chars-minimum!!
+PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test
+EVAL_ENABLED=true
+GEMINI_API_KEY=your-gemini-api-key
+EOF
 
 # 2. Build & start all 5 services + Postgres, Redis, Redpanda, Nginx, Prometheus, Loki, Promtail, Grafana
 docker compose -f docker-compose.prod.yml up -d --build
