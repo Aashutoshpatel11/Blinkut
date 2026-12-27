@@ -2,8 +2,6 @@
 
 ## 1. High-Level Topology
 
-## 1. High-Level Topology
-
 ```mermaid
 flowchart TB
     Client(["Clients / k6 / Eval"]) -->|"HTTP + JWT"| Nginx["Nginx Gateway :8080<br/>Injects X-Correlation-Id"]
