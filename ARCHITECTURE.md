@@ -105,30 +105,48 @@ flowchart TB
 
 ## 3. Walkthrough Deep-Dive
 
-### 1. Consistency Model
+### A. Consistency Model
 
 We use a hybrid consistency model aligned to business risk:
 
 - **Strong Consistency (ACID / Row-Level Locking)** on the inventory write path (`inventory.stock` and `inventory.reservations`). Overselling a physical dark-store unit is unacceptable, so every reservation serializes on the Postgres row lock for `(store_id, product_id)`.
 - **Eventual Consistency (Sub-Second)** on the CQRS catalog read model (`catalog-service`) and notifications (`notification-worker`), bridged by the transactional outbox + Redpanda. Stale reads by a few hundred milliseconds are safe because the write path always enforces the true stock count.
 
-### 2. Hardest Race Condition Hit
+### B. Hardest Race Condition Hit
 
 Concurrent duplicate checkouts & webhook/timeout collisions on the same reservation:
 
 - Two simultaneous `POST /api/checkout` requests with the same `Idempotency-Key` can both pass the initial `SELECT` check before either commits. We solved this with a database `UNIQUE` constraint on `idempotency_key` and `reservation_id`, catching `DataIntegrityViolationException` and returning the winning row.
 - Similarly, a delayed `PAID` webhook can arrive at the exact moment `SagaTimeoutSweeper` cancels the order. Using `SELECT ... FOR UPDATE` on `checkout.orders` and `inventory.reservations` ensures state transitions (`PENDING → CONFIRMED` vs `PENDING → CANCELLED`) are strictly serialized and idempotent.
 
-### 3. Why Redpanda Over RabbitMQ
+### C. Why Redpanda Over RabbitMQ
 
 - **Immutable Log & Offset-0 Replay (M4):** Redpanda retains the event log, allowing `catalog-service` to wipe its read model and replay from offset 0 via `seekToBeginning()`. Standard RabbitMQ queues delete messages upon acknowledgement.
 - **Strict Per-Product Ordering:** Partitioning `inventory.events` by `store_id:product_id` guarantees all mutations for a product arrive in exact order at a single consumer partition.
 - **Resource Efficiency:** Redpanda implements the full Kafka API (works natively with Spring Kafka and `@RetryableTopic` DLQs) in ~512 MB RAM without ZooKeeper or JVM overhead.
 
-### 4. What Breaks First at 10x Scale (30,000 RPS) & How to Evolve
+### D. What Breaks First at 10x Scale (30,000 RPS) & How to Evolve
 
 1. **PostgreSQL Hot-Row Lock Contention (First Bottleneck):** At 10x traffic hammering a single flash product at one store, serializing `UPDATE inventory.stock` on one Postgres row will saturate DB connections and spike p95 latency.
     - **Fix:** Move hot-SKU atomic decrements to Redis Lua (pre-loaded stock counter) with asynchronous write-behind persistence to Postgres, or shard stock buckets across multiple sub-rows (`bucket_id 0..N`) and merge on read.
 2. **Polling-Based Outbox Latency:** `SELECT ... FOR UPDATE SKIP LOCKED` every 500ms adds DB read load at high write volume.
     - **Fix:** Replace the poller with Debezium CDC tailing the Postgres WAL directly into Redpanda.
 3. **Single-Node Infra:** Split the shared Postgres instance into dedicated DBs per service, scale `inventory-service` / `checkout-service` horizontally via the included Helm HPA manifests, and run a 3-node Redpanda cluster with increased partition counts.
+
+## 4. Data Model (PostgreSQL 16 — 4 Isolated Schemas)
+
+| Schema | Table | Key Columns & Constraints | Purpose |
+|---|---|---|---|
+| `inventory` | `stock` | `(store_id, product_id) PK`, `available INT CHECK (available >= 0)`, `reserved INT` | Source of truth; atomic conditional `UPDATE` prevents oversell |
+| `inventory` | `reservations` | `id UUID PK`, `store_id`, `product_id`, `user_id`, `qty`, `status`, `expires_at` | TTL-bound stock locks (`RESERVED` / `CONFIRMED` / `RELEASED` / `EXPIRED`) |
+| `inventory` | `stores` | `id PK`, `name`, `lat`, `lng` | Dark-store coordinates for Haversine nearest-store fallback |
+| `inventory` | `outbox_events` | `id UUID PK`, `aggregate_key`, `event_type`, `payload JSONB`, `published_at` | Transactional outbox polled with `FOR UPDATE SKIP LOCKED` |
+| `checkout` | `orders` | `id UUID PK`, `idempotency_key UNIQUE`, `reservation_id UNIQUE`, `status` | Idempotent saga state (`PENDING` / `CONFIRMED` / `CANCELLED`) |
+| `checkout` | `payment_webhooks` | `event_id PK`, `order_id`, `status`, `received_at` | Deduplicates retried HMAC-signed payment webhooks |
+| `checkout` | `outbox_events` | `id UUID PK`, `aggregate_key`, `event_type`, `payload JSONB`, `published_at` | Publishes `order.events` to Redpanda without dual writes |
+| `catalog` | `store_products` | `(store_id, product_id) PK`, `available_stock`, `is_flash`, `updated_at` | CQRS read projection backed by Redis cache-aside |
+| `catalog` | `sales_velocity` | `id PK`, `store_id`, `product_id`, `qty_sold`, `recorded_at` | Powers `/api/catalog/restock-suggestions` |
+| `catalog` | `processed_events` | `event_id PK`, `processed_at` | Idempotent consumer guard for `inventory.events` |
+| `notifications` | `notifications` | `id UUID PK`, `order_id`, `event_type`, `payload JSONB`, `created_at` | Persisted customer order notifications |
+| `notifications` | `dlq_messages` | `id UUID PK`, `topic`, `payload JSONB`, `error`, `replayed_at` | Persists `order.events.dlt` poison pills for admin replay |
+| `notifications` | `processed_events` | `event_id PK`, `processed_at` | Idempotent consumer guard for `order.events` |
