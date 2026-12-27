@@ -1,13 +1,11 @@
-import type { NextConfig } from "next";
-
-const apiProxyTarget = process.env.API_PROXY_TARGET || "http://localhost:8080";
+import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
-        source: "/api/:path*",
-        destination: `${apiProxyTarget}/api/:path*`,
+        source: '/api/:path*',
+        destination: `http://${process.env.BACKEND_EC2_IP}/api/:path*`,
       },
     ];
   },
